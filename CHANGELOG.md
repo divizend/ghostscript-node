@@ -1,3 +1,7 @@
+# 1.6.0 (2026-12-16)
+
+- add an optional `{ password }` argument to every function, to open PDFs that are encrypted with a password. The PDFs they return are then not encrypted [#7](https://github.com/divizend/ghostscript-node/issues/7)
+
 # 1.5.3 (2026-12-16)
 
 - security: only give Ghostscript data that starts with the PDF header. Ghostscript tells PDF from PostScript by the content, so PostScript passed in as a PDF still ran as a program. Since 1.5.1, `-dSAFER` keeps it from running commands, but it could still read, replace and delete files in the temporary directory, which holds the input and output files of every other call in progress. That includes `renderPDFPagesToPNG` with PostScript in front of a valid PDF. Bytes before a header in the first 1024 bytes are now cut off, and data without a header there is rejected with "not a PDF", also by `countPDFPages` and `isValidPDF`. Update as soon as possible. (reported by Mikael Japaridze)

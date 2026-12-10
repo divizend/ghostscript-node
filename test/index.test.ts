@@ -23,8 +23,9 @@ describe('countPDFPages', () => {
   });
 
   test('fails for invalid PDF', async () => {
+    // Ghostscript 10 exits with 0 for a file it can't read, so the error comes from parsing its output instead
     await expect(gs.countPDFPages(Buffer.from([1, 2, 3]))).rejects.toThrow(
-      /^Failed to determine number of pages in PDF: Command failed/,
+      /^Failed to determine number of pages in PDF: /,
     );
   });
 });
@@ -97,17 +98,18 @@ describe('renderPDFPagesToPNG', () => {
 
   test('fails for invalid PDF', async () => {
     await expect(gs.renderPDFPagesToPNG(Buffer.from([1, 2, 3]))).rejects.toThrow(
-      /^Failed to determine number of pages in PDF: Command failed/,
+      /^Failed to determine number of pages in PDF: /,
     );
   });
 
   test('correctly renders rotated PDF', async () => {
+    // compares the page size, not the pixels: every Ghostscript version anti-aliases a little differently
+    const pngSize = (png: Buffer) => ({ width: png.readUInt32BE(16), height: png.readUInt32BE(20) });
+    const original = pngSize((await gs.renderPDFPagesToPNG(files['pdf1.pdf']))[0]);
     const rotatedPdf = await gs.rotatePDF(files['pdf1.pdf'], '90');
-    const png = (await gs.renderPDFPagesToPNG(rotatedPdf))[0];
-    expect([
-      files['renderPDFPagesToPNG-rotated-output.png'].toString('base64'),
-      files['renderPDFPagesToPNG-rotated-output2.png'].toString('base64'),
-    ]).toContain(png.toString('base64'));
+    const rotated = pngSize((await gs.renderPDFPagesToPNG(rotatedPdf))[0]);
+    expect(original.width).not.toBe(original.height);
+    expect(rotated).toEqual({ width: original.height, height: original.width });
   });
 });
 

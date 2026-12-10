@@ -8,20 +8,24 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     steps:
-      # Checkout the Repo
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v7
 
-      # Install Node 16
       - name: Setup Node
-        uses: actions/setup-node@v1
+        uses: actions/setup-node@v7
         with:
-          node-version: 16
+          node-version: 22
+          cache: npm
 
-      # Install APT dependencies
-      - run: sudo apt update && sudo apt install -y python2.7 python3 build-essential ghostscript libjpeg-dev libpng-dev libcurl4-openssl-dev mupdf-tools libfreetype6-dev qpdf
+      # Ghostscript runs every function, qpdf runs rotatePDF
+      - run: sudo apt-get update && sudo apt-get install -y ghostscript qpdf
 
-      # Install NPM dependencies
-      - run: npm install
+      - run: npm ci
 
-      # Run tests
       - run: npm test
+
+      # npm publishes the committed dist/, so it has to be the build of src/
+      - name: Check that dist/ is built from src/
+        run: |
+          npm run build
+          git status --porcelain -- dist
+          test -z "$(git status --porcelain -- dist)"

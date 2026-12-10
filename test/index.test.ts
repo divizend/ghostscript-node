@@ -148,7 +148,8 @@ describe('compressPDF', () => {
 describe('arguments', () => {
   const injection = () => {
     const marker = path.join(os.tmpdir(), `ghostscript-node-injection-${process.pid}-${Date.now()}`);
-    return { marker, value: <any>`1; touch ${marker}` };
+    // the # comments out the rest of the command line, so on a shell the injected touch really runs
+    return { marker, value: <any>`1; touch ${marker} #` };
   };
 
   test('extractPDFPages rejects a page number that is not an integer and runs no command', async () => {

@@ -1,3 +1,8 @@
+# 1.5.1 (2026-12-10)
+
+- security: run every Ghostscript command with `-dSAFER`. `extractPDFPages` and `countPDFPages` (and so `isValidPDF`) ran Ghostscript with `-dNOSAFER`, so a PostScript file passed in as a PDF could execute shell commands. Update as soon as possible.
+- publish the `fs.rm` change from [#8](https://github.com/divizend/ghostscript-node/pull/8), which 1.5.0 on npm does not contain
+
 # 1.5.0 (2023-09-06)
 
 - add `compressPDF` (gabolera) [#4](https://github.com/sigalor/ghostscript-node/pull/4)

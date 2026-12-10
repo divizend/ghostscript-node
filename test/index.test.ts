@@ -1,3 +1,6 @@
+import fs from 'fs-extra';
+import os from 'os';
+import path from 'path';
 import * as gs from '../src/index';
 import { FilesMap, getFiles } from './files';
 
@@ -30,6 +33,14 @@ describe('extractPDFPages', () => {
   test('works', async () => {
     const res = await gs.extractPDFPages(files['pdf2.pdf'], 2, 3);
     await expect(gs.countPDFPages(res)).resolves.toBe(2);
+  });
+
+  test('does not run PostScript commands from the input file', async () => {
+    const marker = path.join(os.tmpdir(), `ghostscript-node-safer-${process.pid}-${Date.now()}`);
+    const postScript = Buffer.from(`%!PS\n(%pipe%touch ${marker}) (w) file closefile\nshowpage\n`);
+    await gs.extractPDFPages(postScript, 1, 1).catch(() => undefined);
+    expect(await fs.pathExists(marker)).toBe(false);
+    await fs.remove(marker);
   });
 });
 

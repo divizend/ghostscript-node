@@ -51,7 +51,7 @@ async function combinePDFs(pdfBuffers) {
         return pdfBuffers[0];
     try {
         return await useTempFilesPDF({ inputs: { writeBuffers: pdfBuffers }, output: { numFiles: 1 } }, async ({ inputs, output }) => {
-            await exec(`gs -q -dNOPAUSE -sDEVICE=pdfwrite -sOUTPUTFILE=${output[0]} -dBATCH -dAutoRotatePages=/None ${inputs.join(' ')} -c "[ /Creator () /Producer () /DOCINFO pdfmark"`);
+            await exec(`gs -q -dNOPAUSE -dSAFER -sDEVICE=pdfwrite -sOUTPUTFILE=${output[0]} -dBATCH -dAutoRotatePages=/None ${inputs.join(' ')} -c "[ /Creator () /Producer () /DOCINFO pdfmark"`);
             return fs_extra_1.default.readFile(output[0]);
         });
     }
@@ -64,7 +64,7 @@ async function countPDFPages(pdfBuffer) {
     try {
         return await useTempFilesPDFIn(pdfBuffer, async (input) => {
             const escapedInput = input.replace(/\\/g, '\\\\');
-            let { stdout } = await exec(`gs -q -dNOPAUSE -dBATCH -dNOSAFER -dNODISPLAY -c "(${escapedInput}) (r) file runpdfbegin pdfpagecount = quit"`);
+            let { stdout } = await exec(`gs -q -dNOPAUSE -dBATCH -dSAFER --permit-file-read=${input} -dNODISPLAY -c "(${escapedInput}) (r) file runpdfbegin pdfpagecount = quit"`);
             /**
              * Necessary for when Ghostscript detects a damaged but repairable PDF file, because then it outputs
              * the following before the number of pages (three spaces before each line starting with "****"):
@@ -94,7 +94,7 @@ exports.countPDFPages = countPDFPages;
 async function extractPDFPages(pdfBuffer, firstPage, lastPage) {
     try {
         return await useTempFilesPDFInOut(pdfBuffer, async (input, output) => {
-            await exec(`gs -q -dNOPAUSE -sDEVICE=pdfwrite -dBATCH -dNOSAFER -dFirstPage=${firstPage} -dLastPage=${lastPage} -dAutoRotatePages=/None -sOutputFile=${output} ${input}`);
+            await exec(`gs -q -dNOPAUSE -sDEVICE=pdfwrite -dBATCH -dSAFER -dFirstPage=${firstPage} -dLastPage=${lastPage} -dAutoRotatePages=/None -sOutputFile=${output} ${input}`);
         });
     }
     catch (e) {
@@ -128,7 +128,7 @@ async function convertToPDFA(pdfBuffer, options = {
 }) {
     try {
         return await useTempFilesPDFInOut(pdfBuffer, async (input, output) => {
-            await exec(`gs -dPDFA -dBATCH -dNOPAUSE -sColorConversionStrategy=UseDeviceIndependentColor -sDEVICE=pdfwrite -dPDFACompatibilityPolicy=${options.version} -sOutputFile=${output} ${input}`);
+            await exec(`gs -dPDFA -dBATCH -dNOPAUSE -dSAFER -sColorConversionStrategy=UseDeviceIndependentColor -sDEVICE=pdfwrite -dPDFACompatibilityPolicy=${options.version} -sOutputFile=${output} ${input}`);
         });
     }
     catch (e) {
@@ -168,7 +168,7 @@ async function renderPDFPagesToPNG(pdfBuffer, firstPage, lastPage, resolution = 
             for (let i = 1; i <= lastPage - firstPage + 1; i++) {
                 outFiles.push(await fs_extra_1.default.readFile(outDir + '/' + i + '.png'));
             }
-            await fs_extra_1.default.rmdir(outDir, { recursive: true });
+            await fs_extra_1.default.rm(outDir, { recursive: true });
             return outFiles;
         });
     }

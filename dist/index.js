@@ -20,11 +20,19 @@ const execFile = util_1.default.promisify(child_process_1.default.execFile);
  * Runs Ghostscript with a temporary directory of its own, which is deleted afterwards. Even with -dSAFER, Ghostscript
  * lets the document it processes read, write and delete files in its temporary directory. Without TMPDIR that is the
  * system one, which also holds the input and output files of every other call that is running.
+ *
+ * When Ghostscript can't decrypt an input, because the password is missing or wrong, Ghostscript 10 still exits with 0
+ * and writes an empty PDF (or none), and only says so on stderr. That is turned into an error here, so no function
+ * returns blank output for an encrypted PDF.
  */
 async function runGhostscript(args) {
     const tmpdir = await fs_extra_1.default.mkdtemp(path_1.default.join(os_1.default.tmpdir(), 'ghostscript-node-'));
     try {
-        return await execFile('gs', args, { env: { ...process.env, TMPDIR: tmpdir, TEMP: tmpdir, TMP: tmpdir } });
+        const result = await execFile('gs', args, { env: { ...process.env, TMPDIR: tmpdir, TEMP: tmpdir, TMP: tmpdir } });
+        if (/requires a password for access|Password did not work|Cannot decrypt PDF file/.test(result.stderr)) {
+            throw new Error('the PDF is encrypted, and the password is missing or wrong');
+        }
+        return result;
     }
     finally {
         await fs_extra_1.default.remove(tmpdir);

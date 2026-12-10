@@ -75,7 +75,7 @@ export async function combinePDFs(pdfBuffers: Buffer[]): Promise<Buffer> {
       { inputs: { writeBuffers: pdfBuffers }, output: { numFiles: 1 } },
       async ({ inputs, output }) => {
         await exec(
-          `gs -q -dNOPAUSE -sDEVICE=pdfwrite -sOUTPUTFILE=${output[0]} -dBATCH -dAutoRotatePages=/None ${inputs.join(
+          `gs -q -dNOPAUSE -dSAFER -sDEVICE=pdfwrite -sOUTPUTFILE=${output[0]} -dBATCH -dAutoRotatePages=/None ${inputs.join(
             ' ',
           )} -c "[ /Creator () /Producer () /DOCINFO pdfmark"`,
         );
@@ -92,7 +92,7 @@ export async function countPDFPages(pdfBuffer: Buffer): Promise<number> {
     return await useTempFilesPDFIn<number>(pdfBuffer, async input => {
       const escapedInput = input.replace(/\\/g, '\\\\');
       let { stdout } = await exec(
-        `gs -q -dNOPAUSE -dBATCH -dNOSAFER -dNODISPLAY -c "(${escapedInput}) (r) file runpdfbegin pdfpagecount = quit"`,
+        `gs -q -dNOPAUSE -dBATCH -dSAFER --permit-file-read=${input} -dNODISPLAY -c "(${escapedInput}) (r) file runpdfbegin pdfpagecount = quit"`,
       );
 
       /**
@@ -124,7 +124,7 @@ export async function extractPDFPages(pdfBuffer: Buffer, firstPage: number, last
   try {
     return await useTempFilesPDFInOut(pdfBuffer, async (input, output) => {
       await exec(
-        `gs -q -dNOPAUSE -sDEVICE=pdfwrite -dBATCH -dNOSAFER -dFirstPage=${firstPage} -dLastPage=${lastPage} -dAutoRotatePages=/None -sOutputFile=${output} ${input}`,
+        `gs -q -dNOPAUSE -sDEVICE=pdfwrite -dBATCH -dSAFER -dFirstPage=${firstPage} -dLastPage=${lastPage} -dAutoRotatePages=/None -sOutputFile=${output} ${input}`,
       );
     });
   } catch (e: any) {
@@ -161,7 +161,7 @@ export async function convertToPDFA(
   try {
     return await useTempFilesPDFInOut(pdfBuffer, async (input, output) => {
       await exec(
-        `gs -dPDFA -dBATCH -dNOPAUSE -sColorConversionStrategy=UseDeviceIndependentColor -sDEVICE=pdfwrite -dPDFACompatibilityPolicy=${options.version} -sOutputFile=${output} ${input}`,
+        `gs -dPDFA -dBATCH -dNOPAUSE -dSAFER -sColorConversionStrategy=UseDeviceIndependentColor -sDEVICE=pdfwrite -dPDFACompatibilityPolicy=${options.version} -sOutputFile=${output} ${input}`,
       );
     });
   } catch (e: any) {

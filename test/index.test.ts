@@ -144,3 +144,36 @@ describe('compressPDF', () => {
     expect(optimizedPDF.length).toBeLessThanOrEqual(files['pdf3.pdf'].length);
   });
 })
+
+describe('arguments', () => {
+  const injection = () => {
+    const marker = path.join(os.tmpdir(), `ghostscript-node-injection-${process.pid}-${Date.now()}`);
+    // the # comments out the rest of the command line, so on a shell the injected touch really runs
+    return { marker, value: <any>`1; touch ${marker} #` };
+  };
+
+  test('extractPDFPages rejects a page number that is not an integer and runs no command', async () => {
+    const { marker, value } = injection();
+    await expect(gs.extractPDFPages(files['pdf2.pdf'], value, 2)).rejects.toThrow('Invalid firstPage');
+    await expect(gs.extractPDFPages(files['pdf2.pdf'], 1, value)).rejects.toThrow('Invalid lastPage');
+    expect(await fs.pathExists(marker)).toBe(false);
+  });
+
+  test('renderPDFPagesToPNG rejects a resolution that is not an integer and runs no command', async () => {
+    const { marker, value } = injection();
+    await expect(gs.renderPDFPagesToPNG(files['pdf1.pdf'], 1, 1, value)).rejects.toThrow('Invalid resolution');
+    await expect(gs.renderPDFPagesToPNG(files['pdf1.pdf'], value)).rejects.toThrow('Invalid firstPage');
+    expect(await fs.pathExists(marker)).toBe(false);
+  });
+
+  test('convertToPDFA rejects a version that is not an integer and runs no command', async () => {
+    const { marker, value } = injection();
+    await expect(gs.convertToPDFA(files['pdf2.pdf'], { version: value })).rejects.toThrow('Invalid version');
+    expect(await fs.pathExists(marker)).toBe(false);
+  });
+
+  test('still accepts page numbers and a resolution given as numeric strings', async () => {
+    const res = await gs.renderPDFPagesToPNG(files['pdf2.pdf'], <any>'2', <any>'2', <any>'72');
+    expect(res.length).toBe(1);
+  });
+});

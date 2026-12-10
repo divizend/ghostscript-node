@@ -1,3 +1,7 @@
+# 1.5.2 (2026-12-10)
+
+- security: run Ghostscript and qpdf through `execFile` with an argument list instead of a shell, and reject page numbers, a resolution or a PDF/A version that are not integers. A caller passing untrusted values to `extractPDFPages`, `renderPDFPagesToPNG` or `convertToPDFA` could run shell commands (tsryo) [#13](https://github.com/divizend/ghostscript-node/pull/13), fixes [#12](https://github.com/divizend/ghostscript-node/issues/12)
+
 # 1.5.1 (2026-12-10)
 
 - security: run every Ghostscript command with `-dSAFER`. `extractPDFPages` and `countPDFPages` (and so `isValidPDF`) ran Ghostscript with `-dNOSAFER`, so a PostScript file passed in as a PDF could execute shell commands. Update as soon as possible.

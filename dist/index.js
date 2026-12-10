@@ -8,7 +8,24 @@ const child_process_1 = __importDefault(require("child_process"));
 const fs_extra_1 = __importDefault(require("fs-extra"));
 const tempy_1 = __importDefault(require("tempy"));
 const util_1 = __importDefault(require("util"));
-const exec = util_1.default.promisify(child_process_1.default.exec);
+// Run external tools without a shell. `execFile` passes each argument directly to the
+// process (execve-style) instead of building a command string for `/bin/sh` or cmd.exe,
+// so shell metacharacters in any interpolated value are treated as literal data and can
+// never be interpreted as commands. This closes the OS command injection class (CWE-78)
+// that `util.promisify(childProcess.exec)` exposed.
+const execFile = util_1.default.promisify(child_process_1.default.execFile);
+// Guards a caller-supplied value that is interpolated into a tool argument. Even though
+// `execFile` already prevents command injection, validating numeric inputs rejects
+// malformed values early and keeps error messages clear.
+function assertSafeInteger(value, name) {
+    if (typeof value !== 'number' && typeof value !== 'string') {
+        throw new Error(`Invalid ${name}: expected an integer`);
+    }
+    const num = Number(value);
+    if (!Number.isInteger(num) || (typeof value === 'string' && value.trim() === '')) {
+        throw new Error(`Invalid ${name}: expected an integer`);
+    }
+}
 async function useTempFiles(filenameSets, fn) {
     const filenames = {};
     // create all desired temporary files (either empty files or write data buffers to them)
@@ -51,7 +68,18 @@ async function combinePDFs(pdfBuffers) {
         return pdfBuffers[0];
     try {
         return await useTempFilesPDF({ inputs: { writeBuffers: pdfBuffers }, output: { numFiles: 1 } }, async ({ inputs, output }) => {
-            await exec(`gs -q -dNOPAUSE -dSAFER -sDEVICE=pdfwrite -sOUTPUTFILE=${output[0]} -dBATCH -dAutoRotatePages=/None ${inputs.join(' ')} -c "[ /Creator () /Producer () /DOCINFO pdfmark"`);
+            await execFile('gs', [
+                '-q',
+                '-dNOPAUSE',
+                '-dSAFER',
+                '-sDEVICE=pdfwrite',
+                `-sOUTPUTFILE=${output[0]}`,
+                '-dBATCH',
+                '-dAutoRotatePages=/None',
+                ...inputs,
+                '-c',
+                '[ /Creator () /Producer () /DOCINFO pdfmark',
+            ]);
             return fs_extra_1.default.readFile(output[0]);
         });
     }
@@ -63,8 +91,19 @@ exports.combinePDFs = combinePDFs;
 async function countPDFPages(pdfBuffer) {
     try {
         return await useTempFilesPDFIn(pdfBuffer, async (input) => {
+            // Backslashes are doubled because the path is embedded in a PostScript string
+            // literal `(...)` below; this is PostScript-level escaping, not shell escaping.
             const escapedInput = input.replace(/\\/g, '\\\\');
-            let { stdout } = await exec(`gs -q -dNOPAUSE -dBATCH -dSAFER --permit-file-read=${input} -dNODISPLAY -c "(${escapedInput}) (r) file runpdfbegin pdfpagecount = quit"`);
+            let { stdout } = await execFile('gs', [
+                '-q',
+                '-dNOPAUSE',
+                '-dBATCH',
+                '-dSAFER',
+                `--permit-file-read=${input}`,
+                '-dNODISPLAY',
+                '-c',
+                `(${escapedInput}) (r) file runpdfbegin pdfpagecount = quit`,
+            ]);
             /**
              * Necessary for when Ghostscript detects a damaged but repairable PDF file, because then it outputs
              * the following before the number of pages (three spaces before each line starting with "****"):
@@ -92,9 +131,22 @@ async function countPDFPages(pdfBuffer) {
 }
 exports.countPDFPages = countPDFPages;
 async function extractPDFPages(pdfBuffer, firstPage, lastPage) {
+    assertSafeInteger(firstPage, 'firstPage');
+    assertSafeInteger(lastPage, 'lastPage');
     try {
         return await useTempFilesPDFInOut(pdfBuffer, async (input, output) => {
-            await exec(`gs -q -dNOPAUSE -sDEVICE=pdfwrite -dBATCH -dSAFER -dFirstPage=${firstPage} -dLastPage=${lastPage} -dAutoRotatePages=/None -sOutputFile=${output} ${input}`);
+            await execFile('gs', [
+                '-q',
+                '-dNOPAUSE',
+                '-sDEVICE=pdfwrite',
+                '-dBATCH',
+                '-dSAFER',
+                `-dFirstPage=${firstPage}`,
+                `-dLastPage=${lastPage}`,
+                '-dAutoRotatePages=/None',
+                `-sOutputFile=${output}`,
+                input,
+            ]);
         });
     }
     catch (e) {
@@ -107,7 +159,7 @@ async function rotatePDF(pdfBuffer, direction) {
         throw new Error('Invalid rotation direction: ' + direction);
     try {
         return await useTempFilesPDFInOut(pdfBuffer, async (input, output) => {
-            await exec(`qpdf ${input} ${output} --rotate=${direction}`);
+            await execFile('qpdf', [input, output, `--rotate=${direction}`]);
         });
     }
     catch (e) {
@@ -126,9 +178,20 @@ exports.rotatePDF = rotatePDF;
 async function convertToPDFA(pdfBuffer, options = {
     version: 1,
 }) {
+    assertSafeInteger(options.version, 'version');
     try {
         return await useTempFilesPDFInOut(pdfBuffer, async (input, output) => {
-            await exec(`gs -dPDFA -dBATCH -dNOPAUSE -dSAFER -sColorConversionStrategy=UseDeviceIndependentColor -sDEVICE=pdfwrite -dPDFACompatibilityPolicy=${options.version} -sOutputFile=${output} ${input}`);
+            await execFile('gs', [
+                '-dPDFA',
+                '-dBATCH',
+                '-dNOPAUSE',
+                '-dSAFER',
+                '-sColorConversionStrategy=UseDeviceIndependentColor',
+                '-sDEVICE=pdfwrite',
+                `-dPDFACompatibilityPolicy=${options.version}`,
+                `-sOutputFile=${output}`,
+                input,
+            ]);
         });
     }
     catch (e) {
@@ -143,6 +206,11 @@ exports.convertToPDFA = convertToPDFA;
  * All page numbers start at 1.
  */
 async function renderPDFPagesToPNG(pdfBuffer, firstPage, lastPage, resolution = 300) {
+    if (firstPage !== undefined)
+        assertSafeInteger(firstPage, 'firstPage');
+    if (lastPage !== undefined)
+        assertSafeInteger(lastPage, 'lastPage');
+    assertSafeInteger(resolution, 'resolution');
     const numPages = await countPDFPages(pdfBuffer);
     if (firstPage === undefined)
         firstPage = 1;
@@ -163,7 +231,25 @@ async function renderPDFPagesToPNG(pdfBuffer, firstPage, lastPage, resolution = 
     try {
         return await useTempFilesPDFIn(pdfBuffer, async (input) => {
             const outDir = tempy_1.default.directory();
-            await exec(`gs -q -dQUIET -dSAFER -dBATCH -dNOPAUSE -dNOPROMPT -dMaxBitmap=500000000 -dAlignToPixels=0 -dGridFitTT=2 -sDEVICE=png16m -dTextAlphaBits=4 -dGraphicsAlphaBits=4 -r${resolution} -sOutputFile=${outDir}/%d.png -dFirstPage=${firstPage} -dLastPage=${lastPage} ${input}`);
+            await execFile('gs', [
+                '-q',
+                '-dQUIET',
+                '-dSAFER',
+                '-dBATCH',
+                '-dNOPAUSE',
+                '-dNOPROMPT',
+                '-dMaxBitmap=500000000',
+                '-dAlignToPixels=0',
+                '-dGridFitTT=2',
+                '-sDEVICE=png16m',
+                '-dTextAlphaBits=4',
+                '-dGraphicsAlphaBits=4',
+                `-r${resolution}`,
+                `-sOutputFile=${outDir}/%d.png`,
+                `-dFirstPage=${firstPage}`,
+                `-dLastPage=${lastPage}`,
+                input,
+            ]);
             const outFiles = [];
             for (let i = 1; i <= lastPage - firstPage + 1; i++) {
                 outFiles.push(await fs_extra_1.default.readFile(outDir + '/' + i + '.png'));
@@ -198,7 +284,25 @@ async function compressPDF(pdfBuffer, encoding) {
             pdfBuffer = Buffer.from(pdfBuffer, encoding !== null && encoding !== void 0 ? encoding : 'base64');
         }
         const compressedPdf = await useTempFilesPDFInOut(pdfBuffer, async (input, output) => {
-            await exec(`gs -q -dNOPAUSE -dBATCH -dSAFER -sDEVICE=pdfwrite -dCompatibilityLevel=1.4 -dPDFSETTINGS=/screen -dEmbedAllFonts=true -dSubsetFonts=true -dColorImageDownsampleType=/Bicubic -dColorImageResolution=144 -dGrayImageDownsampleType=/Bicubic -dGrayImageResolution=144 -dMonoImageDownsampleType=/Bicubic -dMonoImageResolution=144 -sOutputFile=${output} ${input}`);
+            await execFile('gs', [
+                '-q',
+                '-dNOPAUSE',
+                '-dBATCH',
+                '-dSAFER',
+                '-sDEVICE=pdfwrite',
+                '-dCompatibilityLevel=1.4',
+                '-dPDFSETTINGS=/screen',
+                '-dEmbedAllFonts=true',
+                '-dSubsetFonts=true',
+                '-dColorImageDownsampleType=/Bicubic',
+                '-dColorImageResolution=144',
+                '-dGrayImageDownsampleType=/Bicubic',
+                '-dGrayImageResolution=144',
+                '-dMonoImageDownsampleType=/Bicubic',
+                '-dMonoImageResolution=144',
+                `-sOutputFile=${output}`,
+                input,
+            ]);
         });
         if (pdfBuffer.length < compressedPdf.length) {
             return pdfBuffer;

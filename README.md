@@ -50,6 +50,19 @@ const gs = require("ghostscript-node");
 })();
 ```
 
+## Encrypted PDFs
+
+Every function takes an optional last argument `{ password }` to open a PDF that is encrypted with a password. The PDFs it returns are then not encrypted. `combinePDFs` uses the one password for all of its encrypted inputs.
+
+```javascript
+const numPages = await gs.countPDFPages(pdf, { password: "secret" });
+const partOfPDF = await gs.extractPDFPages(pdf, 3, 5, { password: "secret" });
+const renderedPages = await gs.renderPDFPagesToPNG(pdf, undefined, undefined, 300, { password: "secret" });
+const pdfA = await gs.convertToPDFA(pdf, { version: 2, password: "secret" });
+```
+
+Without the password, an encrypted PDF can't be read, so `isValidPDF` returns `false` for it. The password is passed to Ghostscript or qpdf on their command line, so other users of the same machine can see it in the process list while the command runs.
+
 ## License
 
 MIT

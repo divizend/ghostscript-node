@@ -1,6 +1,7 @@
 # 1.6.0 (2026-12-10)
 
 - add an optional `{ password }` argument to every function, to open PDFs that are encrypted with a password. The PDFs they return are then not encrypted [#7](https://github.com/divizend/ghostscript-node/issues/7)
+- an encrypted PDF without its password, or with a wrong one, now makes every function fail. Ghostscript 10 exits with 0 in that case and writes an empty PDF, so `extractPDFPages`, `combinePDFs`, `convertToPDFA` and `compressPDF` used to return a PDF without pages
 
 # 1.5.2 (2026-12-10)
 

@@ -194,6 +194,16 @@ describe('password-protected PDF', () => {
   test('a wrong password is rejected', async () => {
     await expect(gs.countPDFPages(encrypted(), { password: 'wrong' })).rejects.toThrow();
     await expect(gs.extractPDFPages(encrypted(), 1, 1, { password: 'wrong' })).rejects.toThrow();
+    await expect(gs.compressPDF(encrypted(), undefined, { password: 'wrong' })).rejects.toThrow();
+  });
+
+  test('without the password, no function returns an empty PDF', async () => {
+    // Ghostscript exits with 0 here and writes a PDF without pages
+    const message = 'the PDF is encrypted, and the password is missing or wrong';
+    await expect(gs.extractPDFPages(encrypted(), 1, 1)).rejects.toThrow(message);
+    await expect(gs.combinePDFs([encrypted(), files['pdf1.pdf']])).rejects.toThrow(message);
+    await expect(gs.convertToPDFA(encrypted())).rejects.toThrow(message);
+    await expect(gs.compressPDF(encrypted())).rejects.toThrow(message);
   });
 
   test('a password that is not a string is rejected', async () => {

@@ -10,6 +10,19 @@ import util from 'util';
 // that `util.promisify(childProcess.exec)` exposed.
 const execFile = util.promisify(childProcess.execFile);
 
+/**
+ * Runs Ghostscript. When it can't decrypt an input, because the password is missing or wrong, Ghostscript 10 still
+ * exits with 0 and writes an empty PDF (or none), and only says so on stderr. That is turned into an error here, so
+ * no function returns blank output for an encrypted PDF.
+ */
+async function runGhostscript(args: string[]) {
+  const result = await execFile('gs', args);
+  if (/requires a password for access|Password did not work|Cannot decrypt PDF file/.test(result.stderr)) {
+    throw new Error('the PDF is encrypted, and the password is missing or wrong');
+  }
+  return result;
+}
+
 // Guards a caller-supplied value that is interpolated into a tool argument. Even though
 // `execFile` already prevents command injection, validating numeric inputs rejects
 // malformed values early and keeps error messages clear.
@@ -115,7 +128,7 @@ export async function combinePDFs(pdfBuffers: Buffer[], options: PDFOptions = {}
     return await useTempFilesPDF(
       { inputs: { writeBuffers: pdfBuffers }, output: { numFiles: 1 } },
       async ({ inputs, output }) => {
-        await execFile('gs', [
+        await runGhostscript([
           '-q',
           '-dNOPAUSE',
           '-dSAFER',
@@ -144,7 +157,7 @@ export async function countPDFPages(pdfBuffer: Buffer, options: PDFOptions = {})
       // Backslashes are doubled because the path is embedded in a PostScript string
       // literal `(...)` below; this is PostScript-level escaping, not shell escaping.
       const escapedInput = input.replace(/\\/g, '\\\\');
-      let { stdout } = await execFile('gs', [
+      let { stdout } = await runGhostscript([
         '-q',
         '-dNOPAUSE',
         '-dBATCH',
@@ -193,7 +206,7 @@ export async function extractPDFPages(
 
   try {
     return await useTempFilesPDFInOut(pdfBuffer, async (input, output) => {
-      await execFile('gs', [
+      await runGhostscript([
         '-q',
         '-dNOPAUSE',
         '-sDEVICE=pdfwrite',
@@ -250,7 +263,7 @@ export async function convertToPDFA(
 
   try {
     return await useTempFilesPDFInOut(pdfBuffer, async (input, output) => {
-      await execFile('gs', [
+      await runGhostscript([
         '-dPDFA',
         '-dBATCH',
         '-dNOPAUSE',
@@ -306,7 +319,7 @@ export async function renderPDFPagesToPNG(
   try {
     return await useTempFilesPDFIn(pdfBuffer, async input => {
       const outDir = tempy.directory();
-      await execFile('gs', [
+      await runGhostscript([
         '-q',
         '-dQUIET',
         '-dSAFER',
@@ -369,7 +382,7 @@ export async function compressPDF(
       pdfBuffer = Buffer.from(pdfBuffer, encoding ?? 'base64');
     }
     const compressedPdf = await useTempFilesPDFInOut(pdfBuffer, async (input, output) => {
-      await execFile('gs', [
+      await runGhostscript([
         '-q',
         '-dNOPAUSE',
         '-dBATCH',

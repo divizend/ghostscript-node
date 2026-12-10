@@ -177,3 +177,58 @@ describe('arguments', () => {
     expect(res.length).toBe(1);
   });
 });
+
+describe('password-protected PDF', () => {
+  // pdf2.pdf encrypted with qpdf (AES-256). The space and parentheses check that the password reaches Ghostscript and
+  // qpdf as one argument.
+  const password = 'my pass (1)';
+  const encrypted = () => files['pdf2-encrypted.pdf'];
+
+  test('countPDFPages and isValidPDF need the password', async () => {
+    await expect(gs.countPDFPages(encrypted())).rejects.toThrow(/^Failed to determine number of pages in PDF: /);
+    expect(await gs.isValidPDF(encrypted())).toBe(false);
+    await expect(gs.countPDFPages(encrypted(), { password })).resolves.toBe(3);
+    expect(await gs.isValidPDF(encrypted(), { password })).toBe(true);
+  });
+
+  test('a wrong password is rejected', async () => {
+    await expect(gs.countPDFPages(encrypted(), { password: 'wrong' })).rejects.toThrow();
+    await expect(gs.extractPDFPages(encrypted(), 1, 1, { password: 'wrong' })).rejects.toThrow();
+  });
+
+  test('a password that is not a string is rejected', async () => {
+    await expect(gs.countPDFPages(encrypted(), { password: <any>123 })).rejects.toThrow('Invalid password');
+  });
+
+  test('extractPDFPages returns the pages decrypted', async () => {
+    const res = await gs.extractPDFPages(encrypted(), 2, 3, { password });
+    await expect(gs.countPDFPages(res)).resolves.toBe(2);
+  });
+
+  test('rotatePDF returns the PDF decrypted', async () => {
+    const res = await gs.rotatePDF(encrypted(), '90', { password });
+    await expect(gs.countPDFPages(res)).resolves.toBe(3);
+  });
+
+  test('combinePDFs opens the encrypted inputs and returns the result decrypted', async () => {
+    const combined = await gs.combinePDFs([encrypted(), files['pdf1.pdf']], { password });
+    await expect(gs.countPDFPages(combined)).resolves.toBe(4);
+    const single = await gs.combinePDFs([encrypted()], { password });
+    await expect(gs.countPDFPages(single)).resolves.toBe(3);
+  });
+
+  test('convertToPDFA returns the PDF decrypted', async () => {
+    const res = await gs.convertToPDFA(encrypted(), { password });
+    await expect(gs.countPDFPages(res)).resolves.toBe(3);
+  });
+
+  test('renderPDFPagesToPNG renders the pages', async () => {
+    const res = await gs.renderPDFPagesToPNG(encrypted(), 2, 3, 72, { password });
+    expect(res.length).toBe(2);
+  });
+
+  test('compressPDF returns the PDF decrypted', async () => {
+    const res = await gs.compressPDF(encrypted(), undefined, { password });
+    await expect(gs.countPDFPages(res)).resolves.toBe(3);
+  });
+});

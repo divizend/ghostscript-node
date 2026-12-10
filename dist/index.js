@@ -61,10 +61,24 @@ async function useTempFilesPDFInOut(inputBuffer, fn) {
 async function useTempFilesPDFIn(inputBuffer, fn) {
     return useTempFilesPDF({ input: { writeBuffers: [inputBuffer] } }, async ({ input }) => fn(input[0]));
 }
-async function combinePDFs(pdfBuffers) {
+function assertPassword(password) {
+    if (password !== undefined && typeof password !== 'string')
+        throw new Error('Invalid password: expected a string');
+}
+// Ghostscript's argument for opening an encrypted input. With execFile it reaches gs as one argument, whatever
+// characters the password contains.
+function gsPasswordArgs(password) {
+    return password === undefined ? [] : [`-sPDFPassword=${password}`];
+}
+/**
+ * Combines PDFs into one. With `options.password`, every input that is encrypted is opened with that password.
+ */
+async function combinePDFs(pdfBuffers, options = {}) {
+    assertPassword(options.password);
     if (pdfBuffers.length === 0)
         return Buffer.alloc(0);
-    if (pdfBuffers.length === 1)
+    // with a password the single input still goes through Ghostscript, so it comes back decrypted
+    if (pdfBuffers.length === 1 && options.password === undefined)
         return pdfBuffers[0];
     try {
         return await useTempFilesPDF({ inputs: { writeBuffers: pdfBuffers }, output: { numFiles: 1 } }, async ({ inputs, output }) => {
@@ -76,6 +90,7 @@ async function combinePDFs(pdfBuffers) {
                 `-sOUTPUTFILE=${output[0]}`,
                 '-dBATCH',
                 '-dAutoRotatePages=/None',
+                ...gsPasswordArgs(options.password),
                 ...inputs,
                 '-c',
                 '[ /Creator () /Producer () /DOCINFO pdfmark',
@@ -88,7 +103,8 @@ async function combinePDFs(pdfBuffers) {
     }
 }
 exports.combinePDFs = combinePDFs;
-async function countPDFPages(pdfBuffer) {
+async function countPDFPages(pdfBuffer, options = {}) {
+    assertPassword(options.password);
     try {
         return await useTempFilesPDFIn(pdfBuffer, async (input) => {
             // Backslashes are doubled because the path is embedded in a PostScript string
@@ -100,6 +116,7 @@ async function countPDFPages(pdfBuffer) {
                 '-dBATCH',
                 '-dSAFER',
                 `--permit-file-read=${input}`,
+                ...gsPasswordArgs(options.password),
                 '-dNODISPLAY',
                 '-c',
                 `(${escapedInput}) (r) file runpdfbegin pdfpagecount = quit`,
@@ -130,9 +147,10 @@ async function countPDFPages(pdfBuffer) {
     }
 }
 exports.countPDFPages = countPDFPages;
-async function extractPDFPages(pdfBuffer, firstPage, lastPage) {
+async function extractPDFPages(pdfBuffer, firstPage, lastPage, options = {}) {
     assertSafeInteger(firstPage, 'firstPage');
     assertSafeInteger(lastPage, 'lastPage');
+    assertPassword(options.password);
     try {
         return await useTempFilesPDFInOut(pdfBuffer, async (input, output) => {
             await execFile('gs', [
@@ -144,6 +162,7 @@ async function extractPDFPages(pdfBuffer, firstPage, lastPage) {
                 `-dFirstPage=${firstPage}`,
                 `-dLastPage=${lastPage}`,
                 '-dAutoRotatePages=/None',
+                ...gsPasswordArgs(options.password),
                 `-sOutputFile=${output}`,
                 input,
             ]);
@@ -154,12 +173,15 @@ async function extractPDFPages(pdfBuffer, firstPage, lastPage) {
     }
 }
 exports.extractPDFPages = extractPDFPages;
-async function rotatePDF(pdfBuffer, direction) {
+async function rotatePDF(pdfBuffer, direction, options = {}) {
     if (!['90', '180', '270'].includes(direction))
         throw new Error('Invalid rotation direction: ' + direction);
+    assertPassword(options.password);
     try {
         return await useTempFilesPDFInOut(pdfBuffer, async (input, output) => {
-            await execFile('qpdf', [input, output, `--rotate=${direction}`]);
+            // qpdf keeps an input's encryption unless told to --decrypt, Ghostscript's pdfwrite never writes it
+            const passwordArgs = options.password === undefined ? [] : [`--password=${options.password}`, '--decrypt'];
+            await execFile('qpdf', [...passwordArgs, input, output, `--rotate=${direction}`]);
         });
     }
     catch (e) {
@@ -173,12 +195,14 @@ exports.rotatePDF = rotatePDF;
  * @param pdfBuffer - Buffer of the PDF to convert
  * @param options - Options for the conversion
  * @param options.version - PDF/A version to convert to. Defaults to 1.
+ * @param options.password - Password to open an encrypted PDF.
  * @returns
  */
-async function convertToPDFA(pdfBuffer, options = {
-    version: 1,
-}) {
-    assertSafeInteger(options.version, 'version');
+async function convertToPDFA(pdfBuffer, options = {}) {
+    var _a;
+    const version = (_a = options.version) !== null && _a !== void 0 ? _a : 1;
+    assertSafeInteger(version, 'version');
+    assertPassword(options.password);
     try {
         return await useTempFilesPDFInOut(pdfBuffer, async (input, output) => {
             await execFile('gs', [
@@ -188,7 +212,8 @@ async function convertToPDFA(pdfBuffer, options = {
                 '-dSAFER',
                 '-sColorConversionStrategy=UseDeviceIndependentColor',
                 '-sDEVICE=pdfwrite',
-                `-dPDFACompatibilityPolicy=${options.version}`,
+                `-dPDFACompatibilityPolicy=${version}`,
+                ...gsPasswordArgs(options.password),
                 `-sOutputFile=${output}`,
                 input,
             ]);
@@ -205,13 +230,14 @@ exports.convertToPDFA = convertToPDFA;
  * If `firstPage` is negative (e.g. -n), this refers to the last n pages and `lastPage` must be undefined.
  * All page numbers start at 1.
  */
-async function renderPDFPagesToPNG(pdfBuffer, firstPage, lastPage, resolution = 300) {
+async function renderPDFPagesToPNG(pdfBuffer, firstPage, lastPage, resolution = 300, options = {}) {
     if (firstPage !== undefined)
         assertSafeInteger(firstPage, 'firstPage');
     if (lastPage !== undefined)
         assertSafeInteger(lastPage, 'lastPage');
     assertSafeInteger(resolution, 'resolution');
-    const numPages = await countPDFPages(pdfBuffer);
+    assertPassword(options.password);
+    const numPages = await countPDFPages(pdfBuffer, options);
     if (firstPage === undefined)
         firstPage = 1;
     else if (firstPage === 0 || (firstPage < 0 && firstPage < -numPages))
@@ -248,6 +274,7 @@ async function renderPDFPagesToPNG(pdfBuffer, firstPage, lastPage, resolution = 
                 `-sOutputFile=${outDir}/%d.png`,
                 `-dFirstPage=${firstPage}`,
                 `-dLastPage=${lastPage}`,
+                ...gsPasswordArgs(options.password),
                 input,
             ]);
             const outFiles = [];
@@ -263,9 +290,12 @@ async function renderPDFPagesToPNG(pdfBuffer, firstPage, lastPage, resolution = 
     }
 }
 exports.renderPDFPagesToPNG = renderPDFPagesToPNG;
-async function isValidPDF(pdfBuffer) {
+/**
+ * An encrypted PDF is only valid with its password, because Ghostscript can't read it without one.
+ */
+async function isValidPDF(pdfBuffer, options = {}) {
     try {
-        await countPDFPages(pdfBuffer);
+        await countPDFPages(pdfBuffer, options);
         return true;
     }
     catch (e) {
@@ -278,7 +308,8 @@ exports.isValidPDF = isValidPDF;
  * @param pdfBuffer Buffer
  * @returns Buffer
  */
-async function compressPDF(pdfBuffer, encoding) {
+async function compressPDF(pdfBuffer, encoding, options = {}) {
+    assertPassword(options.password);
     try {
         if (typeof pdfBuffer === 'string') {
             pdfBuffer = Buffer.from(pdfBuffer, encoding !== null && encoding !== void 0 ? encoding : 'base64');
@@ -300,11 +331,13 @@ async function compressPDF(pdfBuffer, encoding) {
                 '-dGrayImageResolution=144',
                 '-dMonoImageDownsampleType=/Bicubic',
                 '-dMonoImageResolution=144',
+                ...gsPasswordArgs(options.password),
                 `-sOutputFile=${output}`,
                 input,
             ]);
         });
-        if (pdfBuffer.length < compressedPdf.length) {
+        // the original is returned only without a password, because with one it is still encrypted
+        if (options.password === undefined && pdfBuffer.length < compressedPdf.length) {
             return pdfBuffer;
         }
         return compressedPdf;

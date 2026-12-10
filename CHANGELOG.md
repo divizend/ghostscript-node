@@ -1,3 +1,7 @@
+# 1.6.0 (2026-12-10)
+
+- add an optional `{ password }` argument to every function, to open PDFs that are encrypted with a password. The PDFs they return are then not encrypted [#7](https://github.com/divizend/ghostscript-node/issues/7)
+
 # 1.5.2 (2026-12-10)
 
 - security: run Ghostscript and qpdf through `execFile` with an argument list instead of a shell, and reject page numbers, a resolution or a PDF/A version that are not integers. A caller passing untrusted values to `extractPDFPages`, `renderPDFPagesToPNG` or `convertToPDFA` could run shell commands (tsryo) [#13](https://github.com/divizend/ghostscript-node/pull/13), fixes [#12](https://github.com/divizend/ghostscript-node/issues/12)

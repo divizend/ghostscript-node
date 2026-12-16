@@ -1,3 +1,9 @@
+# 1.5.3 (2026-12-16)
+
+- security: only give Ghostscript data that starts with the PDF header. Ghostscript tells PDF from PostScript by the content, so PostScript passed in as a PDF still ran as a program. Since 1.5.1, `-dSAFER` keeps it from running commands, but it could still read, replace and delete files in the temporary directory, which holds the input and output files of every other call in progress. That includes `renderPDFPagesToPNG` with PostScript in front of a valid PDF. Bytes before a header in the first 1024 bytes are now cut off, and data without a header there is rejected with "not a PDF", also by `countPDFPages` and `isValidPDF`. Update as soon as possible. (reported by Mikael Japaridze)
+- security: run every Ghostscript command with a temporary directory of its own, which is deleted afterwards
+- delete the temporary files also when a call fails. A failed call left the document in the temporary directory.
+
 # 1.5.2 (2026-12-10)
 
 - security: run Ghostscript and qpdf through `execFile` with an argument list instead of a shell, and reject page numbers, a resolution or a PDF/A version that are not integers. A caller passing untrusted values to `extractPDFPages`, `renderPDFPagesToPNG` or `convertToPDFA` could run shell commands (tsryo) [#13](https://github.com/divizend/ghostscript-node/pull/13), fixes [#12](https://github.com/divizend/ghostscript-node/issues/12)

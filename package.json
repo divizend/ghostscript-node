@@ -1,6 +1,6 @@
 {
   "name": "ghostscript-node",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "description": "A Node.js library which can work with PDFs, based on Ghostscript.",
   "main": "dist/index.js",
   "scripts": {
@@ -9,7 +9,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/sigalor/ghostscript-node.git"
+    "url": "git+https://github.com/divizend/ghostscript-node.git"
   },
   "keywords": [
     "pdf",
@@ -18,9 +18,9 @@
   "author": "sigalor",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/sigalor/ghostscript-node/issues"
+    "url": "https://github.com/divizend/ghostscript-node/issues"
   },
-  "homepage": "https://github.com/sigalor/ghostscript-node#readme",
+  "homepage": "https://github.com/divizend/ghostscript-node#readme",
   "dependencies": {
     "fs-extra": "^11.1.0",
     "tempy": "^1.0.1"

@@ -6,6 +6,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.compressPDF = exports.isValidPDF = exports.renderPDFPagesToPNG = exports.convertToPDFA = exports.rotatePDF = exports.extractPDFPages = exports.countPDFPages = exports.combinePDFs = void 0;
 const child_process_1 = __importDefault(require("child_process"));
 const fs_extra_1 = __importDefault(require("fs-extra"));
+const os_1 = __importDefault(require("os"));
+const path_1 = __importDefault(require("path"));
 const tempy_1 = __importDefault(require("tempy"));
 const util_1 = __importDefault(require("util"));
 // Run external tools without a shell. `execFile` passes each argument directly to the
@@ -14,6 +16,32 @@ const util_1 = __importDefault(require("util"));
 // never be interpreted as commands. This closes the OS command injection class (CWE-78)
 // that `util.promisify(childProcess.exec)` exposed.
 const execFile = util_1.default.promisify(child_process_1.default.execFile);
+/**
+ * Runs Ghostscript with a temporary directory of its own, which is deleted afterwards. Even with -dSAFER, Ghostscript
+ * lets the document it processes read, write and delete files in its temporary directory. Without TMPDIR that is the
+ * system one, which also holds the input and output files of every other call that is running.
+ */
+async function runGhostscript(args) {
+    const tmpdir = await fs_extra_1.default.mkdtemp(path_1.default.join(os_1.default.tmpdir(), 'ghostscript-node-'));
+    try {
+        return await execFile('gs', args, { env: { ...process.env, TMPDIR: tmpdir, TEMP: tmpdir, TMP: tmpdir } });
+    }
+    finally {
+        await fs_extra_1.default.remove(tmpdir);
+    }
+}
+/**
+ * Ghostscript tells PDF from PostScript by the content and runs PostScript as a program, so it only ever gets data
+ * that starts with the PDF header. Bytes before a header in the first 1024 bytes are cut off, as PDF readers ignore
+ * them anyway, and data without a header there is rejected.
+ */
+function startAtPDFHeader(pdfBuffer) {
+    const data = Buffer.isBuffer(pdfBuffer) ? pdfBuffer : Buffer.from(pdfBuffer);
+    const offset = data.subarray(0, 1024).indexOf('%PDF-');
+    if (offset === -1)
+        throw new Error('not a PDF: no %PDF- header in the first 1024 bytes');
+    return offset === 0 ? data : data.subarray(offset);
+}
 // Guards a caller-supplied value that is interpolated into a tool argument. Even though
 // `execFile` already prevents command injection, validating numeric inputs rejects
 // malformed values early and keeps error messages clear.
@@ -40,12 +68,14 @@ async function useTempFiles(filenameSets, fn) {
             filenames[k] = await Promise.all(writeBuffers.map(b => tempy_1.default.write(b, tempyConfig)));
         }
     }
-    // execute the worker function which uses these files
-    const ret = await fn(filenames);
-    // remove all the temporary files again
-    await Promise.all([].concat(...Object.values(filenames)).map(f => fs_extra_1.default.unlink(f)));
-    // return the result of the worker function
-    return ret;
+    try {
+        // execute the worker function which uses these files
+        return await fn(filenames);
+    }
+    finally {
+        // remove all the temporary files again, also when the worker failed, so no document stays behind
+        await Promise.all([].concat(...Object.values(filenames)).map(f => fs_extra_1.default.remove(f)));
+    }
 }
 async function useTempFilesPDF(filenameSets, fn) {
     Object.values(filenameSets).forEach(v => (v.tempyConfig = { extension: '.pdf' }));
@@ -67,8 +97,8 @@ async function combinePDFs(pdfBuffers) {
     if (pdfBuffers.length === 1)
         return pdfBuffers[0];
     try {
-        return await useTempFilesPDF({ inputs: { writeBuffers: pdfBuffers }, output: { numFiles: 1 } }, async ({ inputs, output }) => {
-            await execFile('gs', [
+        return await useTempFilesPDF({ inputs: { writeBuffers: pdfBuffers.map(startAtPDFHeader) }, output: { numFiles: 1 } }, async ({ inputs, output }) => {
+            await runGhostscript([
                 '-q',
                 '-dNOPAUSE',
                 '-dSAFER',
@@ -90,11 +120,11 @@ async function combinePDFs(pdfBuffers) {
 exports.combinePDFs = combinePDFs;
 async function countPDFPages(pdfBuffer) {
     try {
-        return await useTempFilesPDFIn(pdfBuffer, async (input) => {
+        return await useTempFilesPDFIn(startAtPDFHeader(pdfBuffer), async (input) => {
             // Backslashes are doubled because the path is embedded in a PostScript string
             // literal `(...)` below; this is PostScript-level escaping, not shell escaping.
             const escapedInput = input.replace(/\\/g, '\\\\');
-            let { stdout } = await execFile('gs', [
+            let { stdout } = await runGhostscript([
                 '-q',
                 '-dNOPAUSE',
                 '-dBATCH',
@@ -134,8 +164,8 @@ async function extractPDFPages(pdfBuffer, firstPage, lastPage) {
     assertSafeInteger(firstPage, 'firstPage');
     assertSafeInteger(lastPage, 'lastPage');
     try {
-        return await useTempFilesPDFInOut(pdfBuffer, async (input, output) => {
-            await execFile('gs', [
+        return await useTempFilesPDFInOut(startAtPDFHeader(pdfBuffer), async (input, output) => {
+            await runGhostscript([
                 '-q',
                 '-dNOPAUSE',
                 '-sDEVICE=pdfwrite',
@@ -180,8 +210,8 @@ async function convertToPDFA(pdfBuffer, options = {
 }) {
     assertSafeInteger(options.version, 'version');
     try {
-        return await useTempFilesPDFInOut(pdfBuffer, async (input, output) => {
-            await execFile('gs', [
+        return await useTempFilesPDFInOut(startAtPDFHeader(pdfBuffer), async (input, output) => {
+            await runGhostscript([
                 '-dPDFA',
                 '-dBATCH',
                 '-dNOPAUSE',
@@ -229,33 +259,38 @@ async function renderPDFPagesToPNG(pdfBuffer, firstPage, lastPage, resolution = 
     if (firstPage > lastPage)
         throw new Error('Invalid page range: ' + firstPage + '-' + lastPage);
     try {
-        return await useTempFilesPDFIn(pdfBuffer, async (input) => {
+        return await useTempFilesPDFIn(startAtPDFHeader(pdfBuffer), async (input) => {
             const outDir = tempy_1.default.directory();
-            await execFile('gs', [
-                '-q',
-                '-dQUIET',
-                '-dSAFER',
-                '-dBATCH',
-                '-dNOPAUSE',
-                '-dNOPROMPT',
-                '-dMaxBitmap=500000000',
-                '-dAlignToPixels=0',
-                '-dGridFitTT=2',
-                '-sDEVICE=png16m',
-                '-dTextAlphaBits=4',
-                '-dGraphicsAlphaBits=4',
-                `-r${resolution}`,
-                `-sOutputFile=${outDir}/%d.png`,
-                `-dFirstPage=${firstPage}`,
-                `-dLastPage=${lastPage}`,
-                input,
-            ]);
-            const outFiles = [];
-            for (let i = 1; i <= lastPage - firstPage + 1; i++) {
-                outFiles.push(await fs_extra_1.default.readFile(outDir + '/' + i + '.png'));
+            try {
+                await runGhostscript([
+                    '-q',
+                    '-dQUIET',
+                    '-dSAFER',
+                    '-dBATCH',
+                    '-dNOPAUSE',
+                    '-dNOPROMPT',
+                    '-dMaxBitmap=500000000',
+                    '-dAlignToPixels=0',
+                    '-dGridFitTT=2',
+                    '-sDEVICE=png16m',
+                    '-dTextAlphaBits=4',
+                    '-dGraphicsAlphaBits=4',
+                    `-r${resolution}`,
+                    `-sOutputFile=${outDir}/%d.png`,
+                    `-dFirstPage=${firstPage}`,
+                    `-dLastPage=${lastPage}`,
+                    input,
+                ]);
+                const outFiles = [];
+                for (let i = 1; i <= lastPage - firstPage + 1; i++) {
+                    outFiles.push(await fs_extra_1.default.readFile(outDir + '/' + i + '.png'));
+                }
+                return outFiles;
             }
-            await fs_extra_1.default.rm(outDir, { recursive: true });
-            return outFiles;
+            finally {
+                // also when Ghostscript failed, so no rendered page stays behind
+                await fs_extra_1.default.remove(outDir);
+            }
         });
     }
     catch (e) {
@@ -283,8 +318,8 @@ async function compressPDF(pdfBuffer, encoding) {
         if (typeof pdfBuffer === 'string') {
             pdfBuffer = Buffer.from(pdfBuffer, encoding !== null && encoding !== void 0 ? encoding : 'base64');
         }
-        const compressedPdf = await useTempFilesPDFInOut(pdfBuffer, async (input, output) => {
-            await execFile('gs', [
+        const compressedPdf = await useTempFilesPDFInOut(startAtPDFHeader(pdfBuffer), async (input, output) => {
+            await runGhostscript([
                 '-q',
                 '-dNOPAUSE',
                 '-dBATCH',

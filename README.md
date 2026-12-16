@@ -1,6 +1,6 @@
 # ghostscript-node
 
-[![GitHub license](https://img.shields.io/github/license/sigalor/ghostscript-node)](https://github.com/sigalor/ghostscript-node/blob/master/LICENSE) [![npm](https://img.shields.io/npm/v/ghostscript-node)](https://www.npmjs.com/package/ghostscript-node) [![Unit tests workflow status](https://github.com/sigalor/ghostscript-node/actions/workflows/tests.yaml/badge.svg)](https://github.com/sigalor/ghostscript-node/actions/workflows/tests.yaml)
+[![GitHub license](https://img.shields.io/github/license/divizend/ghostscript-node)](https://github.com/divizend/ghostscript-node/blob/main/LICENSE) [![npm](https://img.shields.io/npm/v/ghostscript-node)](https://www.npmjs.com/package/ghostscript-node) [![Unit tests workflow status](https://github.com/divizend/ghostscript-node/actions/workflows/tests.yaml/badge.svg)](https://github.com/divizend/ghostscript-node/actions/workflows/tests.yaml)
 
 ## Introduction
 
@@ -49,6 +49,12 @@ const gs = require("ghostscript-node");
   const isPDF1Valid = await gs.isValidPDF(pdf1);
 })();
 ```
+
+## Security
+
+Ghostscript only gets data that starts with a PDF header, so a PostScript file passed in as a PDF never runs as a program. Every Ghostscript command runs with `-dSAFER` and an empty temporary directory of its own.
+
+To report a vulnerability, please follow [SECURITY.md](SECURITY.md) instead of opening an issue.
 
 ## License
 

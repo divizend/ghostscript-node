@@ -177,3 +177,60 @@ describe('arguments', () => {
     expect(res.length).toBe(1);
   });
 });
+
+describe('input that is not only a PDF', () => {
+  // Even with -dSAFER, Ghostscript lets a PostScript program write to its temporary directory. The program writes a
+  // marker to the system one, so the marker exists if Ghostscript ran the program at all and had that directory.
+  const postScript = () => {
+    const marker = path.join(os.tmpdir(), `ghostscript-node-postscript-${process.pid}-${Date.now()}`);
+    return { marker, data: Buffer.from(`%!PS\n(${marker}) (w) file closefile\nshowpage\n`) };
+  };
+
+  test('every function rejects PostScript and runs none of it', async () => {
+    const { marker, data } = postScript();
+    await expect(gs.extractPDFPages(data, 1, 1)).rejects.toThrow('not a PDF');
+    await expect(gs.combinePDFs([data, files['pdf1.pdf']])).rejects.toThrow('not a PDF');
+    await expect(gs.compressPDF(data)).rejects.toThrow('not a PDF');
+    await expect(gs.convertToPDFA(data)).rejects.toThrow('not a PDF');
+    await expect(gs.renderPDFPagesToPNG(data)).rejects.toThrow('not a PDF');
+    await expect(gs.countPDFPages(data)).rejects.toThrow('not a PDF');
+    expect(await gs.isValidPDF(data)).toBe(false);
+    expect(await fs.pathExists(marker)).toBe(false);
+  });
+
+  test('skips PostScript in front of a PDF instead of running it', async () => {
+    const { marker, data } = postScript();
+    const pdf = Buffer.concat([data, files['pdf2.pdf']]);
+    await expect(gs.countPDFPages(pdf)).resolves.toBe(3);
+    expect((await gs.renderPDFPagesToPNG(pdf, 1, 1)).length).toBe(1);
+    await expect(gs.countPDFPages(await gs.extractPDFPages(pdf, 2, 3))).resolves.toBe(2);
+    await expect(gs.countPDFPages(await gs.combinePDFs([pdf, pdf]))).resolves.toBe(6);
+    await expect(gs.countPDFPages(await gs.compressPDF(pdf))).resolves.toBe(3);
+    await expect(gs.countPDFPages(await gs.convertToPDFA(pdf))).resolves.toBe(3);
+    expect(await fs.pathExists(marker)).toBe(false);
+  });
+
+  test('still reads a PDF with a few bytes before its header', async () => {
+    const pdf = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf, 0x0a]), files['pdf2.pdf']]);
+    await expect(gs.countPDFPages(pdf)).resolves.toBe(3);
+    await expect(gs.countPDFPages(await gs.extractPDFPages(pdf, 2, 3))).resolves.toBe(2);
+    expect(await gs.isValidPDF(pdf)).toBe(true);
+  });
+
+  test('rejects data without a PDF header in the first 1024 bytes', async () => {
+    const pdf = Buffer.concat([Buffer.alloc(1024, ' '), files['pdf1.pdf']]);
+    await expect(gs.countPDFPages(pdf)).rejects.toThrow('not a PDF');
+    expect(await gs.isValidPDF(pdf)).toBe(false);
+  });
+
+  test('leaves no files in the temporary directory, also when a call fails', async () => {
+    // tempy names its files and directories with 32 hex digits, Ghostscript's own directories start with ghostscript-node-
+    const ours = (f: string) => /^[0-9a-f]{32}(\.pdf)?$|^ghostscript-node-/.test(f);
+    const before = new Set(await fs.readdir(os.tmpdir()));
+    await gs.extractPDFPages(files['pdf2.pdf'], 1, 1);
+    await gs.renderPDFPagesToPNG(files['pdf1.pdf'], 1, 1, 72);
+    await expect(gs.countPDFPages(Buffer.from('%PDF-1.4\nnot really a PDF\n'))).rejects.toThrow();
+    const left = (await fs.readdir(os.tmpdir())).filter(f => !before.has(f) && ours(f));
+    expect(left).toEqual([]);
+  });
+});
